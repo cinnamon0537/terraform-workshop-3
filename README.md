@@ -1,7 +1,6 @@
 # Terraform Workshop 3 – EC2 + Load Balancer
 
-GitHub Repository: **TODO: hier den Link zum Repo eintragen**
-(z. B. `https://github.com/DEIN-USER/terraform-workshop-3`)
+GitHub Repository: **https://github.com/cinnamon0537/terraform-workshop-3**
 
 ## Was in diesem Workshop gebaut wird
 
