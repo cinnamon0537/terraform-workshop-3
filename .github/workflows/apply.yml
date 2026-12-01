@@ -1,0 +1,93 @@
+name: Terraform Apply
+
+# Der Workflow wird nur von Hand gestartet (Actions Tab -> Run workflow).
+# Absicht: bei einem normalen Push soll nichts in AWS passieren, sonst kosten wir nur Guthaben.
+on:
+  workflow_dispatch:
+
+# Der Workflow braucht nur den Code aus dem Repo, kein Schreibrecht auf GitHub
+permissions:
+  contents: read
+
+# Apply und Destroy teilen sich den gleichen State in S3.
+# Die Gruppe verhindert das zwei Läufe gleichzeitig auf den State zugreifen.
+concurrency:
+  group: terraform-workshop-3
+  cancel-in-progress: false
+
+# Die terraform Befehle laufen nicht im Root sondern im Ordner code
+defaults:
+  run:
+    working-directory: code
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+
+    env:
+      # Die drei Werte kommen aus den GitHub Secrets. Das sind die temporären
+      # Zugangsdaten aus dem AWS Academy Lab, deshalb auch der Session Token.
+      # Wenn die Lab Session abläuft müssen alle drei neu eingetragen werden.
+      AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+      AWS_SESSION_TOKEN: ${{ secrets.AWS_SESSION_TOKEN }}
+      AWS_DEFAULT_REGION: us-east-1
+
+      # Im Workflow soll terraform nicht auf eine Eingabe warten
+      TF_IN_AUTOMATION: "true"
+      TF_INPUT: "false"
+
+      # Name vom S3 Bucket für den State. Ist eine Repo Variable, kein Secret,
+      # weil der Name nicht geheim ist.
+      TF_STATE_BUCKET: ${{ vars.TF_STATE_BUCKET }}
+
+    steps:
+      # Holt unser Repo auf den Runner
+      - name: Repository auschecken
+        uses: actions/checkout@v7
+
+      # Gleiche Terraform Version wie lokal, damit der State kompatibel bleibt
+      - name: Terraform installieren
+        uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: "1.14.0"
+          terraform_wrapper: false
+
+      # Prüft ob die Dateien sauber formatiert sind, sonst failt der Job
+      - name: Formatierung pruefen
+        run: terraform fmt -check -recursive
+
+      # Ohne Bucket Namen würde init gleich mit einem Fehler abbrechen
+      - name: Backend Variable pruefen
+        run: test -n "$TF_STATE_BUCKET"
+
+      # Holt den gemeinsamen State aus dem S3 Bucket.
+      # Der Bucket Name steht nicht in der main.tf weil er eindeutig sein muss,
+      # deshalb kommt er hier über -backend-config rein.
+      - name: Init mit S3 Backend
+        run: terraform init -input=false -lock-timeout=5m -backend-config="bucket=$TF_STATE_BUCKET"
+
+      - name: Konfiguration validieren
+        run: terraform validate
+
+      # Plan wird gespeichert, damit der apply genau den gleichen Plan ausführt
+      - name: Plan erstellen
+        run: terraform plan -input=false -lock-timeout=5m -out=tfplan
+
+      # Kein zweites Ja nötig, der manuelle Start vom Workflow ist die Bestätigung
+      - name: Plan anwenden
+        run: terraform apply -input=false -lock-timeout=5m -auto-approve tfplan
+
+      # Zeigt die Load Balancer DNS im Workflow Log
+      - name: Outputs anzeigen
+        id: output
+        run: terraform output
+
+      # Damit man die URL direkt im Actions Tab anklicken kann
+      - name: URL in Job Summary schreiben
+        run: |
+          echo "## Load Balancer" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          terraform output >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"

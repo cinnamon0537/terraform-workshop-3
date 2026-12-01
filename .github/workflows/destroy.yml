@@ -1,0 +1,73 @@
+name: Terraform Destroy
+
+# Auch das Löschen starten wir nur selber über den Actions Tab
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: 'Zum Löschen DESTROY eintippen'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+# Gleiche Gruppe wie beim Apply, damit nie beides gleichzeitig läuft
+concurrency:
+  group: terraform-workshop-3
+  cancel-in-progress: false
+
+# terraform Befehle laufen im Ordner code
+defaults:
+  run:
+    working-directory: code
+
+jobs:
+  destroy:
+    runs-on: ubuntu-latest
+
+    env:
+      # Gleiche Secrets wie beim Apply. Die Lab Zugangsdaten laufen nach ein paar
+      # Stunden ab, darum vor dem Destroy prüfen ob die Session noch gültig ist.
+      AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+      AWS_SESSION_TOKEN: ${{ secrets.AWS_SESSION_TOKEN }}
+      AWS_DEFAULT_REGION: us-east-1
+
+      TF_IN_AUTOMATION: "true"
+      TF_INPUT: "false"
+
+      TF_STATE_BUCKET: ${{ vars.TF_STATE_BUCKET }}
+
+    steps:
+      # Erster Schritt, bei Tippfehler bricht der Job sofort ab und es wird nichts gelöscht.
+      # Der Job stoppt bei einem fail, die nächsten Schritte laufen dann nicht mehr.
+      - name: Bestaetigung pruefen
+        if: inputs.confirm != 'DESTROY'
+        run: |
+          echo "Abgebrochen. Es wurde nicht DESTROY eingegeben."
+          exit 1
+
+      - name: Repository auschecken
+        uses: actions/checkout@v7
+
+      - name: Terraform installieren
+        uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: "1.14.0"
+          terraform_wrapper: false
+
+      # Ohne den State aus dem Bucket weiß terraform nicht was es löschen soll.
+      # Beim Destroy ist das noch wichtiger als beim Apply.
+      - name: Init mit S3 Backend
+        run: terraform init -input=false -lock-timeout=5m -backend-config="bucket=$TF_STATE_BUCKET"
+
+      # Löscht alle Ressourcen aus Workshop 3. Der S3 Bucket mit dem State
+      # bleibt absichtlich stehen, den haben wir separat angelegt.
+      - name: Alle Ressourcen loeschen
+        run: terraform destroy -input=false -lock-timeout=5m -auto-approve
+
+      - name: Ergebnis in Job Summary schreiben
+        run: |
+          echo "## Destroy abgeschlossen" >> "$GITHUB_STEP_SUMMARY"
+          echo "Der State Bucket bleibt bestehen." >> "$GITHUB_STEP_SUMMARY"
