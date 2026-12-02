@@ -1,0 +1,894 @@
+\documentclass[a4paper,12pt]{article}
+
+% ===== Encoding & Language =====
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[utf8]{inputenc}
+\usepackage[ngerman]{babel}
+\usepackage[tracking=true,final]{microtype}
+\usepackage{needspace}
+
+% ===== Layout =====
+\usepackage{geometry}
+\geometry{margin=1in}
+\raggedbottom
+\setlength{\parindent}{1.5em}
+\emergencystretch=2em
+\usepackage{indentfirst}
+\usepackage{graphicx}
+\graphicspath{{./screenshots/}{./}}
+\usepackage[font=small,labelfont=bf,justification=raggedright,singlelinecheck=false]{caption}
+\usepackage{float}
+\usepackage{booktabs}
+
+% ===== Code-Blöcke =====
+\usepackage{fvextra}
+\DefineVerbatimEnvironment{code}{Verbatim}{%
+  breaklines=true,
+  breaksymbolleft={},
+  fontsize=\footnotesize,
+  frame=leftline,
+  framerule=0.6pt,
+  xleftmargin=1.4em,
+  framesep=0.6em}
+
+% ===== Header / Footer =====
+\usepackage{fancyhdr}
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{Infrastructure as Code -- Workshop 3: EC2 und Load Balancer}
+\fancyfoot[C]{Benjamin Feichtlbauer -- Seite \thepage}
+\setlength{\headheight}{15pt}
+
+% ===== Links & PDF meta =====
+\usepackage[hidelinks]{hyperref}
+\hypersetup{
+  pdftitle={Workshop 3 -- EC2 und Application Load Balancer mit Terraform},
+  pdfauthor={Benjamin Feichtlbauer},
+  pdfsubject={Infrastructure as Code -- Terraform Workshop},
+  pdfcreator={LaTeX}
+}
+
+% ===== Screenshots einbinden (mit max. Höhe, bleibt immer auf einer Seite) =====
+\newcommand{\screenshot}[3]{%
+  \begin{figure}[htbp]%
+    \centering
+    \includegraphics[width=#1\textwidth,height=0.62\textheight,keepaspectratio]{#2}%
+    \caption*{\emph{#3}}%
+  \end{figure}}
+
+\begin{document}
+
+% ===================== TITELBLATT =====================
+\begin{titlepage}
+  \centering
+  \vspace*{2cm}
+  {\Huge Workshop 3 -- \textit{EC2 und Load Balancer} \par}
+  \vspace{0.6cm}
+  {\Large \textbf{Zwei virtuelle Maschinen und ein Application Load Balancer in AWS -- vollständig mit Terraform} \par}
+  \vspace{1.6cm}
+  {\large Benjamin Feichtlbauer \par}
+  \vspace{0.3cm}
+  {\large Informatik / Bachelor \par}
+  {\large Lehrveranstaltung: Infrastructure as Code \par}
+  \vspace{0.4cm}
+  {\large \today\par}
+  \vfill
+  {\large FH Technikum Wien \par}
+\end{titlepage}
+
+% ===================== INHALT =====================
+\tableofcontents
+\clearpage
+
+\bigskip
+\noindent\textbf{Region:} \texttt{us-east-1} (N. Virginia) \quad
+\textbf{Umgebung:} AWS Vocareum Learner Lab
+
+\noindent\textbf{Terraform:} 1.14.0 \quad
+\textbf{AWS Provider:} 6.74.0
+
+\noindent\textbf{State Backend:} S3\\
+\noindent Bucket: \texttt{terraform-workshop-3-471846189759}\\
+\noindent Key: \texttt{terraform3/terraform.tfstate}
+
+\noindent\textbf{Repository:} \url{https://github.com/cinnamon0537/terraform-workshop-3}
+
+% ===================== 1 =====================
+\section{Ziel und Aufbau}
+
+Der Workshop baut auf dem Setup aus Workshop 2 auf. Neu sind in erster Linie zwei
+Dinge: Es werden \textbf{zwei} Instanzen statt einer erstellt, und davor kommt ein
+\textbf{Application Load Balancer}, der die Anfragen auf beide verteilt.
+
+Die Aufgabe verlangt konkret:
+
+\begin{itemize}
+  \item mehr als eine EC2-Instanz,
+  \item einen Load Balancer, der zu diesen Instanzen routet,
+  \item die DNS-Adresse des Load Balancers als Output,
+  \item ein GitHub Repository mit zwei \textbf{manuell} startbaren Workflows
+        (eines erstellt, eines löscht die Infrastruktur),
+  \item eine Erklärung, warum man bei CI/CD ein Remote Backend braucht.
+\end{itemize}
+
+Das Ergebnis ist diese Kette:
+
+\begin{code}
+Browser
+  -> Application Load Balancer (public, Port 80)
+      -> Target Group "terraform-workshop-3-web"
+          -> EC2 Instanz 1 (us-east-1a, Apache)
+          -> EC2 Instanz 2 (us-east-1b, Apache)
+\end{code}
+
+Aufbau des Repositories:
+
+\begin{code}
+terraform3/
+  .github/workflows/apply.yml      Workflow: erstellen (manuell)
+  .github/workflows/destroy.yml    Workflow: loeschen (manuell)
+  code/main.tf                     Terraform Konfiguration
+  code/.terraform.lock.hcl         fixierte Provider-Version
+  screenshots/                     Bilder fuer diese Dokumentation
+\end{code}
+
+Die verwendeten Ressourcen im Überblick (24 Stück):
+
+\begin{table}[htbp]
+  \centering
+  \footnotesize
+  \begin{tabular}{@{}ll@{}}
+    \toprule
+    Ressource & Aufgabe \\
+    \midrule
+    \texttt{aws\_vpc}, \texttt{aws\_internet\_gateway}, \texttt{aws\_route\_table} & eigenes Netzwerk mit Internetzugang \\
+    \texttt{aws\_subnet} (2) & zwei Subnetze in zwei Availability Zones \\
+    \texttt{aws\_security\_group} (2) + 4 Regeln & Firewall für Load Balancer und Server \\
+    \texttt{aws\_network\_interface} (2) & Netzwerkkarte je Instanz mit fixer IP \\
+    \texttt{aws\_eip} (2) & öffentliche IP für den Bootvorgang \\
+    \texttt{aws\_instance} (2) & die beiden Webserver \\
+    \texttt{aws\_lb}, \texttt{aws\_lb\_listener} & der Load Balancer und sein Listener \\
+    \texttt{aws\_lb\_target\_group} + 2 Attachments & Ziele, an die weitergeleitet wird \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+% ===================== 2 =====================
+\section{Terraform-Grundgerüst und S3-Backend}
+
+Der Kopf der Konfiguration legt die Terraform-Version und den Provider fest.
+
+\begin{code}
+terraform {
+  required_version = "~> 1.14.0"
+
+  required_providers {
+    aws = {
+      source  = "hashicorp/aws"
+      version = "~> 6.0"
+    }
+  }
+}
+\end{code}
+
+\textbf{Was macht das?} \texttt{required\_version} sagt, mit welcher Terraform-Version
+die Konfiguration getestet wurde. Unter \texttt{required\_providers} wird das
+AWS-Plugin mit Quelladresse und Versionsbereich eingetragen -- Terraform lädt es
+beim \texttt{init} herunter und schreibt die genaue Version samt Prüfsummen in
+\texttt{.terraform.lock.hcl}. Diese Lock-Datei gehört ins Repository, damit lokal
+und in GitHub Actions garantiert dieselbe Provider-Version läuft.
+
+\subsection{Warum der State in S3 liegt}
+
+Neu gegenüber Workshop 2 ist der Backend-Block:
+
+\begin{code}
+  backend "s3" {
+    key          = "terraform3/terraform.tfstate"
+    region       = "us-east-1"
+    encrypt      = true
+    use_lockfile = true
+  }
+\end{code}
+
+Terraform merkt sich im \textbf{State}, welche echten AWS-Ressourcen zu welcher
+Konfiguration gehören. Bisher lag diese Datei lokal neben dem Code. Das funktioniert
+nicht mehr, sobald GitHub Actions ins Spiel kommt: Jeder Workflow-Lauf startet auf
+einem frischen Runner, der nach dem Lauf wieder gelöscht wird. Eine dort erzeugte
+State-Datei wäre sofort wieder weg -- beim nächsten Lauf würde Terraform glauben,
+dass noch nichts existiert, und alles doppelt anlegen. Umgekehrt wüsste der
+Destroy-Workflow nicht, was er löschen soll.
+
+Deshalb liegt der State im S3-Bucket. \texttt{encrypt = true} verschlüsselt die
+Datei, \texttt{use\_lockfile = true} legt während eines Laufs eine Lock-Datei an,
+damit nicht zwei Läufe gleichzeitig denselben State verändern.
+
+Der Bucket selbst wird \textbf{nicht} von Terraform verwaltet, sondern einmalig
+per AWS CLI angelegt. Er soll den Destroy-Lauf überleben:
+
+\begin{code}
+export TF_STATE_BUCKET="terraform-workshop-3-471846189759"
+
+aws s3api create-bucket --bucket "$TF_STATE_BUCKET" --region us-east-1
+aws s3api put-bucket-versioning --bucket "$TF_STATE_BUCKET" \
+  --versioning-configuration Status=Enabled
+aws s3api put-public-access-block --bucket "$TF_STATE_BUCKET" \
+  --public-access-block-configuration BlockPublicAcls=true,IgnorePublicAcls=true,
+  BlockPublicPolicy=true,RestrictPublicBuckets=true
+aws s3api put-bucket-encryption --bucket "$TF_STATE_BUCKET" \
+  --server-side-encryption-configuration \
+  '{"Rules":[{"ApplyServerSideEncryptionByDefault":{"SSEAlgorithm":"AES256"}}]}'
+\end{code}
+
+Die Versionierung ist praktisch, weil man damit einen alten State-Stand
+zurückholen kann. Der Public Access Block verhindert, dass der State versehentlich
+öffentlich wird. Der Bucket-Name steht bewusst nicht im Code, sondern wird beim
+\texttt{init} übergeben:
+
+\begin{code}
+terraform init -backend-config="bucket=$TF_STATE_BUCKET"
+\end{code}
+
+% ===================== 3 =====================
+\section{Netzwerk: VPC, Internet Gateway, Subnetze}
+
+Wie in Workshop 2 bekommt der Workshop ein eigenes VPC mit dem CIDR-Block
+\texttt{10.0.0.0/16}. DNS-Auflösung und DNS-Hostnamen sind aktiviert, damit die
+Instanzen und der Load Balancer Namen auflösen können.
+
+\begin{code}
+resource "aws_vpc" "web" {
+  cidr_block           = "10.0.0.0/16"
+  enable_dns_support   = true
+  enable_dns_hostnames = true
+
+  tags = {
+    Name = "Terraform-Workshop-3-VPC"
+  }
+}
+\end{code}
+
+Ein \textbf{Internet Gateway} und eine \textbf{Routing Tabelle} mit der Route
+\texttt{0.0.0.0/0} dorthin sorgen dafür, dass Verkehr aus dem VPC ins Internet
+kommt und umgekehrt.
+
+\begin{code}
+resource "aws_route_table" "web" {
+  vpc_id = aws_vpc.web.id
+
+  route {
+    cidr_block = "0.0.0.0/0"
+    gateway_id = aws_internet_gateway.web.id
+  }
+}
+\end{code}
+
+\subsection{Zwei Subnetze in zwei Availability Zones}
+
+Der entscheidende Unterschied zu Workshop 2: Ein Application Load Balancer
+verlangt \textbf{mindestens zwei Subnetze in unterschiedlichen Availability
+Zones}. Deshalb wird der Subnetz-Block mit \texttt{count = 2} zweimal erzeugt.
+
+\begin{code}
+resource "aws_subnet" "web" {
+  count = 2
+
+  vpc_id            = aws_vpc.web.id
+  cidr_block        = "10.0.${count.index + 1}.0/24"
+  availability_zone = ["us-east-1a", "us-east-1b"][count.index]
+
+  tags = {
+    Name = "Terraform-Workshop-3-Subnet-${count.index + 1}"
+  }
+}
+\end{code}
+
+\texttt{count.index} ist beim ersten Durchlauf 0 und beim zweiten 1. Über die
+Formatstrings entstehen daraus die Blöcke \texttt{10.0.1.0/24} und
+\texttt{10.0.2.0/24} sowie die Zonen \texttt{us-east-1a} und \texttt{us-east-1b}.
+
+\begin{table}[htbp]
+  \centering
+  \small
+  \begin{tabular}{@{}llll@{}}
+    \toprule
+    Subnetz & AZ & CIDR & feste private IP \\
+    \midrule
+    \texttt{Terraform-Workshop-3-Subnet-1} & us-east-1a & 10.0.1.0/24 & 10.0.1.10 \\
+    \texttt{Terraform-Workshop-3-Subnet-2} & us-east-1b & 10.0.2.0/24 & 10.0.2.10 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+Beide Subnetze werden mit derselben Routing Tabelle verbunden. Die Ressource
+dafür ist \texttt{aws\_route\_table\_\allowbreak association}, ebenfalls mit
+\texttt{count = 2}.
+
+% ===================== 4 =====================
+\section{Security Groups: Load Balancer und Server getrennt}
+
+Es gibt zwei Security Groups, weil die beiden Rollen unterschiedlich erreichbar
+sein sollen.
+
+\subsection{Security Group des Load Balancers}
+
+Der Load Balancer darf aus dem ganzen Internet auf Port 80 angesprochen werden:
+
+\begin{code}
+resource "aws_vpc_security_group_ingress_rule" "lb_http" {
+  security_group_id = aws_security_group.lb.id
+  cidr_ipv4         = "0.0.0.0/0"
+  from_port         = 80
+  to_port           = 80
+  ip_protocol       = "tcp"
+}
+\end{code}
+
+Ausgehend ist alles erlaubt, weil der Load Balancer die Instanzen und den
+Health Check erreichen muss.
+
+\subsection{Security Group der Webserver}
+
+Hier ist der wichtigste Unterschied zu Workshop 1 und 2: Die Instanzen sind
+\textbf{nicht} mehr direkt aus dem Internet erreichbar. Der Zugriff auf Port 80
+wird ausschließlich über die Security Group des Load Balancers erlaubt:
+
+\begin{code}
+resource "aws_vpc_security_group_ingress_rule" "web_http" {
+  security_group_id            = aws_security_group.web.id
+  referenced_security_group_id = aws_security_group.lb.id
+  from_port                    = 80
+  to_port                      = 80
+  ip_protocol                  = "tcp"
+}
+\end{code}
+
+\texttt{referenced\_security\_group\_id} statt \texttt{cidr\_ipv4} heißt: Es ist
+egal, aus welcher IP-Adresse die Anfrage kommt -- sie muss von einer Ressource
+mit dieser Security Group stammen. Damit kann nur der Load Balancer mit den
+Servern sprechen, kein Rechner von außen.
+
+% ===================== 5 =====================
+\section{Zwei EC2-Instanzen}
+
+\subsection{Netzwerkkarte und Elastic IP}
+
+Jede Instanz bekommt eine eigene Netzwerkkarte mit einer festen privaten IP in
+ihrem Subnetz:
+
+\begin{code}
+resource "aws_network_interface" "web" {
+  count = 2
+
+  subnet_id       = aws_subnet.web[count.index].id
+  private_ips     = ["10.0.${count.index + 1}.10"]
+  security_groups = [aws_security_group.web.id]
+}
+\end{code}
+
+Zusätzlich hängt an jeder Karte eine Elastic IP. Die Instanzen brauchen beim
+ersten Booten Internet, weil sie erst dann Apache über \texttt{apt-get}
+installieren können. Mit der Elastic IP ist die öffentliche Adresse außerdem
+stabil, was das Debuggen einfacher macht.
+
+\begin{code}
+resource "aws_eip" "web" {
+  count = 2
+
+  domain                    = "vpc"
+  network_interface         = aws_network_interface.web[count.index].id
+  associate_with_private_ip = "10.0.${count.index + 1}.10"
+
+  depends_on = [aws_internet_gateway.web]
+}
+\end{code}
+
+\subsection{Ubuntu-Image über einen Data Block}
+
+Statt eine feste AMI-ID zu verwenden, wird das neueste passende Ubuntu-Image von
+Canonical gesucht:
+
+\begin{code}
+data "aws_ami" "ubuntu" {
+  most_recent = true
+  owners      = ["099720109477"]
+
+  filter {
+    name   = "name"
+    values = ["ubuntu/images/hvm-ssd-gp3/ubuntu-noble-24.04-amd64-server-*"]
+  }
+
+  filter {
+    name   = "virtualization-type"
+    values = ["hvm"]
+  }
+}
+\end{code}
+
+\texttt{099720109477} ist der offizielle Canonical-Account. \texttt{most\_recent}
+sorgt dafür, dass immer das aktuellste Image genommen wird -- die AMI-IDs
+unterscheiden sich je nach Region und ändern sich mit jedem Update.
+
+\subsection{Die Instanzen mit \texttt{count = 2}}
+
+\begin{code}
+resource "aws_instance" "web" {
+  count = 2
+
+  ami           = data.aws_ami.ubuntu.id
+  instance_type = "t2.micro"
+
+  network_interface {
+    network_interface_id = aws_network_interface.web[count.index].id
+    device_index         = 0
+  }
+
+  user_data = <<-EOF
+    #!/bin/bash
+    sudo apt-get update
+    sudo apt-get install -y apache2
+    sudo systemctl start apache2
+    sudo systemctl enable apache2
+    echo "<h1>Hello World - Server ${count.index + 1}</h1>" | \
+      sudo tee /var/www/html/index.html
+  EOF
+}
+\end{code}
+
+\textbf{Was passiert hier?} \texttt{count = 2} erzeugt zwei Instanzen aus einem
+Block. Das \texttt{user\_data}-Skript läuft nur beim allerersten Booten: Es
+installiert Apache, startet und aktiviert den Dienst und schreibt eine kleine
+Startseite. Die Nummer in der Überschrift (\texttt{Server 1} bzw. \texttt{Server 2})
+kommt aus \texttt{count.index} und ist der Beweis, dass später wirklich beide
+Instanzen antworten.
+
+Weil das Skript Internet braucht, wartet die Instanz per \texttt{depends\_on} auf
+die Elastic IPs, die Routing Tabelle und die Security-Group-Regeln. Ohne diese
+Reihenfolge würde der Bootvorgang starten, bevor die Verbindung steht.
+
+\needspace{18\baselineskip}
+\subsection{Instanzen in der Konsole}
+
+\screenshot{0.9}{instances.png}{Screenshot 1: Die EC2-Übersicht mit beiden Instanzen
+\texttt{Terraform-Workshop-3-Server-1} und \texttt{Terraform-Workshop-3-Server-2}.
+Beide laufen, sind \texttt{t2.micro}, stehen in unterschiedlichen Availability
+Zones (us-east-1a und us-east-1b) und haben die Statusprüfung 2/2 bestanden.
+Die Instanz-IDs können von späteren Läufen abweichen, weil die Umgebung danach
+noch einmal über den Workflow neu erstellt wurde.}
+
+% ===================== 6 =====================
+\section{Application Load Balancer und Target Group}
+
+\subsection{Der Load Balancer}
+
+\begin{code}
+resource "aws_lb" "web" {
+  name               = "terraform-workshop-3"
+  internal           = false
+  load_balancer_type = "application"
+  security_groups    = [aws_security_group.lb.id]
+  subnets            = aws_subnet.web[*].id
+}
+\end{code}
+
+\texttt{internal = false} macht den Load Balancer von außen erreichbar
+(Internet-facing), \texttt{load\_balancer\_type = "application"} heißt: Er
+versteht HTTP und kann später auch nach Pfaden oder Hosts unterscheiden.
+\texttt{aws\_subnet.web[*].id} ist die Splat-Syntax: Sie sammelt die IDs aller
+Subnetze aus dem \texttt{count}-Block in eine Liste. Genau diese beiden Subnetze
+in zwei Zonen braucht der ALB.
+
+\subsection{Target Group mit Health Check}
+
+\begin{code}
+resource "aws_lb_target_group" "web" {
+  name     = "terraform-workshop-3-web"
+  port     = 80
+  protocol = "HTTP"
+  vpc_id   = aws_vpc.web.id
+
+  health_check {
+    path                = "/"
+    matcher             = "200"
+    interval            = 15
+    healthy_threshold   = 2
+    unhealthy_threshold = 2
+  }
+}
+\end{code}
+
+Die Target Group ist der Sammelpunkt für die Ziele. Der Health Check ruft alle
+15 Sekunden \texttt{/} auf und erwartet HTTP 200. Zwei erfolgreiche Prüfungen
+hintereinander machen ein Ziel \texttt{healthy}. Die Intervalle sind kürzer als
+der Standard (30 Sekunden), damit die Phase mit 503 nach dem Anlegen kürzer ist.
+
+Anschließend werden beide Instanzen eingetragen:
+
+\begin{code}
+resource "aws_lb_target_group_attachment" "web" {
+  count = 2
+
+  target_group_arn = aws_lb_target_group.web.arn
+  target_id        = aws_instance.web[count.index].id
+  port             = 80
+}
+\end{code}
+
+\subsection{Listener und Outputs}
+
+Der Listener nimmt den Verkehr auf Port 80 an und leitet ihn an die Target Group
+weiter:
+
+\begin{code}
+resource "aws_lb_listener" "http" {
+  load_balancer_arn = aws_lb.web.arn
+  port              = 80
+  protocol          = "HTTP"
+
+  default_action {
+    type             = "forward"
+    target_group_arn = aws_lb_target_group.web.arn
+  }
+}
+\end{code}
+
+Die DNS-Adresse wird über Outputs ausgegeben:
+
+\begin{code}
+output "load_balancer_dns" {
+  value = aws_lb.web.dns_name
+}
+
+output "website_url" {
+  value = "http://${aws_lb.web.dns_name}"
+}
+\end{code}
+
+\textbf{Warum Outputs?} Die DNS-Adresse wird von AWS erst beim Anlegen vergeben,
+sie kann also nicht im Code stehen. Mit \texttt{terraform output} (oder
+\texttt{terraform output -raw website\_url}) bekommt man sie nach dem Apply und
+kann sie direkt im Browser öffnen. In den GitHub Actions landet sie zusätzlich in
+der Job Summary.
+
+\screenshot{0.85}{load_balancer.png}{Screenshot 2: Die Load-Balancer-Übersicht mit
+\texttt{terraform-workshop-3}. Der Zustand ist \emph{Aktiv}, der Typ
+\emph{application}, das Schema \emph{Internet-facing} und der IP-Adresstyp IPv4.}
+
+% ===================== 7 =====================
+\section{Lokaler Ablauf: init, validate, plan, apply}
+
+Vor dem ersten Lauf wird das Backend verbunden. Danach laufen die üblichen
+Schritte.
+
+\begin{code}
+cd terraform3/code
+terraform init -backend-config="bucket=$TF_STATE_BUCKET"
+terraform fmt -check
+terraform validate
+terraform plan
+terraform apply
+terraform output
+\end{code}
+
+\screenshot{0.9}{terraform_init.png}{Screenshot 3: \texttt{terraform init}. Terraform
+verbindet das S3-Backend, lädt bzw. verwendet den AWS-Provider aus dem Lockfile
+(AWS 6.74.0) und meldet \emph{„Terraform has been successfully initialized!``}.
+Ab hier greifen lokale Läufe und GitHub Actions auf denselben State zu.}
+
+\screenshot{0.85}{terraform_validate.png}{Screenshot 4: \texttt{terraform validate}
+prüft Syntax und Referenzen der Konfiguration, ohne etwas in AWS zu verändern.
+Ergebnis: \emph{„Success! The configuration is valid.``}}
+
+\screenshot{0.85}{terraform_plan.png}{Screenshot 5: \texttt{terraform plan} zeigt die
+geplanten Änderungen. Terraform listet die 24 Ressourcen auf, die neu angelegt
+werden -- unter anderem die Elastic IPs, die Netzwerkkarten, die beiden Instanzen,
+den Load Balancer, die Target Group und den Listener. Bestehende Ressourcen
+werden nicht verändert.}
+
+\screenshot{0.85}{terraform_apply.png}{Screenshot 6: \texttt{terraform apply} führt
+genau diesen Plan aus. Terraform legt die Ressourcen in Abhängigkeitsreihenfolge
+an: zuerst VPC und Netzwerk, dann Security Groups und Netzwerkkarten, dann
+Instanzen und zuletzt Load Balancer und Target Group.}
+
+\screenshot{0.85}{terraform_output.png}{Screenshot 7: \texttt{terraform output} mit
+den beiden Ausgaben. \texttt{load\_balancer\_dns} ist die DNS-Adresse des ALB,
+\texttt{website\_url} dieselbe Adresse mit \texttt{http://} davor. Das ist die
+Adresse, die man im Browser öffnet -- nicht die IP einer einzelnen Instanz.}
+
+% ===================== 8 =====================
+\section{Funktionstest: verteilt der Load Balancer wirklich?}
+
+Nach dem Apply dauert es ein bis zwei Minuten, bis Apache auf beiden Instanzen
+installiert ist und der Health Check grün wird. In dieser Zeit liefert der Load
+Balancer \textbf{503 Service Unavailable}. Das ist kein Fehler, sondern zeigt,
+dass der Health Check korrekt arbeitet: Solange ein Ziel nicht gesund ist, schickt
+der ALB keine Anfragen dorthin.
+
+Mit einer kleinen Schleife lässt sich warten, bis die Seite antwortet:
+
+\begin{code}
+URL=$(terraform output -raw website_url)
+
+for i in {1..30}; do
+  code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "$URL")
+  echo "$i: $code"
+  [ "$code" = "200" ] && break
+  sleep 15
+done
+\end{code}
+
+\screenshot{0.9}{200.png}{Screenshot 8: Die Warteschleife im Terminal. Beim ersten
+Durchlauf antwortet der Load Balancer bereits mit \texttt{200}, die Instanzen sind
+also erreichbar. Bei einem frischen Apply steht hier anfangs \texttt{503}, bis
+der Health Check zum ersten Mal erfolgreich war.}
+
+\needspace{20\baselineskip}
+\subsection{Beide Server über dieselbe URL}
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=0.8\textwidth,height=0.34\textheight,keepaspectratio]{browser_hello_world_server_1.png}\\[6pt]
+  \includegraphics[width=0.8\textwidth,height=0.34\textheight,keepaspectratio]{browser_helloworld.png}
+  \caption*{\emph{Screenshot 9: Dieselbe Load-Balancer-URL, zweimal geladen. Oben
+  antwortet \textbf{Server 1}, unten \textbf{Server 2}. Der Load Balancer verteilt
+  die Anfragen also tatsächlich auf beide Instanzen -- der Browser bekommt nur
+  nicht bei jedem Reload eine andere, weil der ALB pro Verbindung zuordnet und
+  nicht streng abwechselt.}}
+\end{figure}
+
+\needspace{18\baselineskip}
+\subsection{Target Group: beide Ziele gesund}
+
+\screenshot{0.9}{target_groups.png}{Screenshot 10: Die Zielgruppe
+\texttt{terraform-workshop-3-web}. Laut Spalten ist es genau eine Zielgruppe vom
+Typ \emph{Instance} auf Port 80 mit dem Protokoll HTTP. Eine Target Group mit
+mehreren Targets ist hier richtig -- nicht eine Gruppe pro Server. Im Tab
+\emph{Ziele} stehen beide Instanzen und werden als \texttt{healthy} angezeigt.}
+
+Damit ist die Kette vollständig geprüft: DNS des ALB $\rightarrow$ Listener
+$\rightarrow$ Target Group $\rightarrow$ zwei gesunde Instanzen.
+
+% ===================== 9 =====================
+\section{GitHub Actions: manuelles Erstellen und Löschen}
+
+Die beiden Workflows liegen unter \texttt{.github/workflows} und starten
+\textbf{nur manuell} über \texttt{workflow\_dispatch}. Ein normaler Push löst
+bewusst nichts aus, weil sonst bei jeder Änderung echte AWS-Kosten entstehen.
+
+\subsection{Zugangsdaten und Konfiguration}
+
+Im Repository sind drei \textbf{Secrets} hinterlegt (die temporären
+AWS-Academy-Zugangsdaten) und eine \textbf{Variable}:
+
+\begin{table}[htbp]
+  \centering
+  \small
+  \begin{tabular}{@{}lll@{}}
+    \toprule
+    Name & Art & Inhalt \\
+    \midrule
+    \texttt{AWS\_ACCESS\_KEY\_ID} & Secret & Access Key aus dem Lab \\
+    \texttt{AWS\_SECRET\_ACCESS\_KEY} & Secret & Secret Key aus dem Lab \\
+    \texttt{AWS\_SESSION\_TOKEN} & Secret & Session Token aus dem Lab \\
+    \texttt{TF\_STATE\_BUCKET} & Variable & \texttt{terraform-workshop-3-471846189759} \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+Die Keys sind Secrets, weil sie Zugriff auf den AWS-Account geben. Der
+Bucket-Name ist nur eine Bezeichnung und darf ruhig sichtbar sein, deshalb eine
+Variable. Terraform liest die AWS-Zugangsdaten automatisch aus den
+Umgebungsvariablen, deshalb genügt es, sie im Workflow als \texttt{env} zu setzen.
+
+\subsection{Apply-Workflow}
+
+\begin{code}
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: terraform-workshop-3
+  cancel-in-progress: false
+\end{code}
+
+\texttt{workflow\_dispatch} macht den Workflow manuell startbar. Die
+\texttt{concurrency}-Gruppe ist für Apply und Destroy dieselbe: Damit können die
+beiden niemals gleichzeitig auf denselben State zugreifen und ihn kaputt
+schreiben.
+
+Die Schritte im Job:
+
+\begin{code}
+- terraform fmt -check -recursive
+- test -n "$TF_STATE_BUCKET"
+- terraform init -backend-config="bucket=$TF_STATE_BUCKET"
+- terraform validate
+- terraform plan -out=tfplan
+- terraform apply -auto-approve tfplan
+- terraform output
+\end{code}
+
+Der Plan wird zuerst in eine Datei geschrieben und dann genau dieser Plan
+angewendet. So kann zwischen Plan und Apply nichts dazwischenkommen. Das
+\emph{Apply} läuft ohne zweite Rückfrage, weil der manuelle Start des Workflows
+bereits die Bestätigung ist.
+
+\screenshot{0.9}{apply.png}{Screenshot 11: Der manuell gestartete Workflow
+\emph{Terraform Apply} ist erfolgreich durchgelaufen (grünes Häkchen,
+\emph{„Manually run by cinnamon0537``}, Dauer 2m 54s). Er hat die 24 Ressourcen
+über das S3-Backend angelegt.}
+
+\subsection{Destroy-Workflow}
+
+Löschen ist gefährlicher als Anlegen, deshalb verlangt der Workflow eine
+Bestätigung:
+
+\begin{code}
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: 'Zum Löschen DESTROY eintippen'
+        required: true
+        type: string
+\end{code}
+
+Der erste Schritt bricht den Job ab, wenn nicht exakt \texttt{DESTROY} eingegeben
+wurde. Schlägt ein Schritt fehl, werden die folgenden nicht mehr ausgeführt --
+gelöscht wird also nur bei richtiger Eingabe.
+
+\begin{code}
+- name: Bestaetigung pruefen
+  if: inputs.confirm != 'DESTROY'
+  run: |
+    echo "Abgebrochen. Es wurde nicht DESTROY eingegeben."
+    exit 1
+
+- terraform init -backend-config="bucket=$TF_STATE_BUCKET"
+- terraform destroy -auto-approve
+\end{code}
+
+\screenshot{0.85}{destroy.png}{Screenshot 12: Start des Destroy-Workflows. Im Dialog
+wird der Branch gewählt und \texttt{DESTROY} als Bestätigung eingetippt. Ohne diese
+Eingabe würde der Job im ersten Schritt abbrechen.}
+
+\screenshot{0.85}{destroy_requested.png}{Screenshot 13: Nach dem Start zeigt GitHub
+den Lauf als \emph{Queued} an. Der Destroy liest denselben State aus dem
+S3-Bucket und löscht damit genau die Ressourcen, die der Apply-Workflow angelegt
+hat. Der State-Bucket selbst bleibt bestehen, weil er nicht von Terraform
+verwaltet wird.}
+
+% ===================== 10 =====================
+\section{Warum braucht man bei CI/CD ein Remote Backend?}
+
+Das ist die eigentliche Kernfrage des Workshops. Die kurze Antwort: \textbf{Weil
+der State woanders liegen muss als der Rechner, auf dem Terraform läuft.}
+
+Terraform ist zustandsbasiert. Es vergleicht die Konfiguration mit dem State und
+leitet daraus ab, was zu tun ist:
+
+\begin{code}
+Konfiguration (main.tf)  +  State (was existiert schon)  =  Plan
+\end{code}
+
+Ohne State kennt Terraform nur die Konfiguration. Es weiß dann nicht, ob die
+Instanz aus dem Code schon existiert oder nicht. Ist der State weg, versucht es
+alles neu anzulegen -- und läuft in Namenskonflikte oder erzeugt doppelte
+Ressourcen. Beim Löschen ist es noch schlimmer: Ohne State weiß Terraform nicht,
+welche AWS-Ressourcen zu diesem Projekt gehören, und löscht entweder nichts oder
+müsste raten.
+
+Bei CI/CD kommt ein zweites Problem dazu: \textbf{der Runner ist flüchtig}. GitHub
+Actions startet für jeden Lauf einen frischen Container, und nach dem Lauf wird
+er gelöscht. Eine State-Datei, die dort entsteht, ist beim nächsten Lauf nicht
+mehr da. Jeder Lauf würde also wieder bei null anfangen.
+
+Die Lösung ist ein Remote Backend:
+
+\begin{itemize}
+  \item \textbf{Gemeinsamer Stand:} Apply, Destroy und alle lokalen Läufe lesen und
+        schreiben denselben State. Was der eine Lauf anlegt, weiß der nächste.
+  \item \textbf{Dauerhaftigkeit:} Der State überlebt den Runner. Er liegt in S3
+        (mit Versionierung) und ist damit auch nach einem fehlgeschlagenen Lauf
+        noch da.
+  \item \textbf{Locking:} Mit \texttt{use\_lockfile} verhindert Terraform, dass zwei
+        Läufe gleichzeitig denselben State ändern. Ohne Lock könnten zwei parallele
+        Applys denselben State überschreiben und Ressourcen verwaisen.
+  \item \textbf{Sicherheit:} Der State enthält interne IDs und teilweise sensible
+        Werte. Im Bucket ist er verschlüsselt und nicht öffentlich; im Git-Repo
+        wäre er für jeden lesbar.
+\end{itemize}
+
+Warum es in diesem Workshop S3 und nicht Terraform Cloud (HCP Terraform) ist:
+HCP Terraform war zum Zeitpunkt des Workshops nicht erreichbar. Inhaltlich löst
+es dasselbe Problem -- es speichert den State zentral, sperrt ihn während eines
+Laufs und zeigt Runs im Web. S3 mit aktivierter Versionierung und Lockfile
+erfüllt für dieses Projekt dieselben Anforderungen und ist im AWS-Academy-Lab
+erlaubt. Der Unterschied ist im Wesentlichen der Komfort: HCP Terraform bringt
+eine Oberfläche für Runs und Zustimmungen mit, S3 ist nur Speicher und braucht
+die Logik in den Workflows.
+
+% ===================== 11 =====================
+\section{Probleme und Lösungen}
+
+\subsection{HCP Terraform nicht erreichbar}
+Der ursprüngliche Plan war Terraform Cloud. Da HCP nicht erreichbar war, wurde
+auf ein S3-Backend umgestellt. Der Aufwand war gering, weil Terraform den
+Backend-Typ nur im \texttt{terraform}-Block kennt und der Rest der Konfiguration
+unverändert bleibt.
+
+\subsection{Fehlende Service-Linked-Role für den Load Balancer}
+Im Learner-Lab-Account existierte die Rolle
+\texttt{AWSServiceRoleForElasticLoad\allowbreak Balancing} nicht. Ohne sie kann der ALB nicht
+angelegt werden. Einmalig nachgeholt mit:
+
+\begin{code}
+aws iam create-service-linked-role \
+  --aws-service-name elasticloadbalancing.amazonaws.com
+\end{code}
+
+\subsection{\texttt{Backend configuration changed}}
+Beim erneuten \texttt{init} mit einer leeren Shell-Variable kam diese Meldung:
+Terraform verglich den gespeicherten Bucket-Namen mit dem (leeren) neuen und
+wollte migrieren. Lösung: Variable setzen und mit \texttt{-reconfigure}
+initialisieren, damit nichts migriert wird:
+
+\begin{code}
+export TF_STATE_BUCKET="terraform-workshop-3-471846189759"
+terraform init -reconfigure -backend-config="bucket=$TF_STATE_BUCKET"
+\end{code}
+
+\subsection{503 direkt nach dem Apply}
+Der Load Balancer liefert anfangs 503, weil Apache auf den Instanzen erst
+installiert werden muss und der Health Check noch nicht grün ist. Abhilfe: kurz
+warten und die Warteschleife aus Abschnitt 8 verwenden.
+
+\subsection{Abgelaufene Lab-Zugangsdaten}
+Die AWS-Academy-Credentials gelten nur wenige Stunden. Danach antwortet AWS mit
+\texttt{ExpiredToken} bzw. \texttt{AccessDenied} auf die Policy
+\texttt{voc-cancel-cred}. Die Ressourcen bleiben bestehen; es müssen nur die drei
+Secrets in GitHub und die lokale \texttt{\textasciitilde/.aws/credentials}
+erneuert werden.
+
+% ===================== ZUSAMMENFASSUNG =====================
+\section*{Zusammenfassung der verwendeten Befehle}
+\addcontentsline{toc}{section}{Zusammenfassung der verwendeten Befehle}
+
+\begin{code}
+# Einmalig: State-Bucket anlegen
+aws s3api create-bucket --bucket "$TF_STATE_BUCKET" --region us-east-1
+aws s3api put-bucket-versioning --bucket "$TF_STATE_BUCKET" \
+  --versioning-configuration Status=Enabled
+
+# Lokal
+cd terraform3/code
+terraform init -backend-config="bucket=$TF_STATE_BUCKET"
+terraform fmt -check
+terraform validate
+terraform plan
+terraform apply
+terraform output
+
+# Test
+URL=$(terraform output -raw website_url)
+curl -s -o /dev/null -w '%{http_code}\n' "$URL"
+
+# Aufraeumen
+terraform destroy
+\end{code}
+
+\section*{Verwendete Dateien}
+\addcontentsline{toc}{section}{Verwendete Dateien}
+
+\begin{itemize}
+  \item \texttt{code/main.tf} -- VPC, Subnetze, Security Groups, zwei Instanzen,
+        Load Balancer, Target Group, Listener, Outputs
+  \item \texttt{code/.terraform.lock.hcl} -- fixierte Provider-Version (AWS 6.74.0)
+  \item \texttt{.github/workflows/apply.yml} -- manueller Apply-Workflow
+  \item \texttt{.github/workflows/destroy.yml} -- manueller Destroy-Workflow
+  \item \texttt{README.md} -- Anleitung, Backend-Erklärung und Screenshot-Checkliste
+  \item \texttt{screenshots/} -- alle Bilder dieser Dokumentation
+\end{itemize}
+
+\end{document}
