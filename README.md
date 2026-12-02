@@ -19,15 +19,26 @@ Wir bauen auf dem Setup aus Workshop 2 auf und erweitern es um zwei Dinge:
 Ordner:
 
 ```
-terraform3/
+.
 ├── .github/workflows/apply.yml     # Workflow zum Erstellen (manuell)
 ├── .github/workflows/destroy.yml   # Workflow zum Löschen (manuell)
-├── code/                           # Terraform Konfiguration
+├── code/                           # Terraform Konfiguration Workshop 3
 │   ├── main.tf
 │   ├── .terraform.lock.hcl         # Provider Versionen, gehört ins Repo
 │   └── .gitignore
+├── workshop_1/                     # Workshop 1: EC2 im Default-VPC
+├── workshop_2/                     # Workshop 2: eigenes VPC, ENI, Elastic IP
 └── screenshots/                    # Bilder für die Abgabe
 ```
+
+## Weitere Workshops
+
+Im GitHub-Repository liegen auch die ersten beiden Workshops:
+
+- `workshop_1/main.tf` – EC2-Instanz im Default-VPC mit Security Group und User-Data
+- `workshop_2/main.tf` – eigenes VPC mit Subnetz, Netzwerkkarte und Elastic IP
+
+Die zugehörigen PDFs liegen jeweils im gleichen Ordner.
 
 ## Warum brauchen wir Terraform Cloud oder ein anderes Backend bei CI/CD?
 
@@ -57,9 +68,11 @@ Wichtig: Der State enthält interne IDs und teilweise sensible Werte. Er gehört
 deshalb nicht ins Git Repo, sondern in den Bucket. Die Zugangsdaten kommen in
 GitHub aus Secrets und werden nie committet.
 
-Warum wir **S3 statt HCP Terraform** nehmen: HCP Terraform ist im Moment nicht
-erreichbar, und das AWS Academy Lab gibt uns sowieso nur temporäre
-AWS Zugangsdaten. Ein S3 Bucket ist im Lab erlaubt, kostet fast nichts und
+Warum wir **S3 statt HCP Terraform** nehmen: Die Einrichtung von HCP Terraform
+scheiterte schon beim Anlegen der Organisation. Es kam die Meldung, dass damit
+das Limit des Free Tier überschritten würde, obwohl noch keine Organisation
+existierte. Dasselbe Problem ist auch bei anderen Nutzern aufgetreten. Ein
+S3-Bucket ist im Lab erlaubt, kostet fast nichts und
 erfüllt denselben Zweck (gemeinsamer, dauerhafter State).
 
 ## 1. AWS Academy Lab vorbereiten

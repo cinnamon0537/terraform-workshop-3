@@ -159,8 +159,9 @@ wird.
 
 ### `create_org.png`
 Nicht verwenden. Das ist ein Screenshot vom Versuch, HCP Terraform
-(Terraform Cloud) einzurichten. HCP war nicht erreichbar, deshalb läuft der State
-über S3. Kann gelöscht werden.
+(Terraform Cloud) einzurichten. Die Organisation ließ sich nicht anlegen, weil
+die Meldung kam, dass damit das Free-Tier-Limit überschritten würde, obwohl
+noch keine Organisation existierte. Deshalb läuft der State über S3. Kann gelöscht werden.
 
 ## Stand (02.12.2026)
 

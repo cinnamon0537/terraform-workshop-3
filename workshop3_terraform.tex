@@ -453,14 +453,20 @@ Runners liegen:
 \end{itemize}
 
 HCP Terraform löst dasselbe Problem und bringt zusätzlich eine Oberfläche für
-Runs mit, war hier aber nicht erreichbar. S3 mit Versionierung und Lockfile
-erfüllt dieselben Anforderungen und ist im Learner Lab erlaubt.
+Runs mit. Die Einrichtung scheiterte hier aber schon beim Anlegen der
+Organisation: Es kam die Meldung, dass damit das Limit des Free Tier
+überschritten würde, obwohl noch keine Organisation existierte. Dasselbe
+Problem berichten andere Nutzer. Deshalb läuft der State über S3, das im
+Learner Lab erlaubt ist und mit Versionierung und Lockfile dieselben
+Anforderungen erfüllt.
 
 % ===================== 11 =====================
 \section{Probleme und Lösungen}
 
-HCP Terraform nicht erreichbar: Statt Terraform Cloud wurde ein S3-Backend
-verwendet. Am Code ändert sich dafür nur der backend-Block.
+HCP Terraform nicht einrichtbar: Beim Anlegen der Organisation kam die
+Meldung, dass damit das Limit des Free Tier überschritten würde, obwohl noch
+keine Organisation existierte. Andere Nutzer berichten dasselbe. Deshalb wurde
+auf ein S3-Backend umgestellt; am Code ändert sich dafür nur der backend-Block.
 
 Fehlende Service-Linked-Role: Ohne AWSServiceRoleForElasticLoadBalancing kann
 der Load Balancer nicht angelegt werden. Einmalig mit aws iam
