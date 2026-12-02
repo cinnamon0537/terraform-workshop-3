@@ -162,12 +162,12 @@ Nicht verwenden. Das ist ein Screenshot vom Versuch, HCP Terraform
 (Terraform Cloud) einzurichten. HCP war nicht erreichbar, deshalb läuft der State
 über S3. Kann gelöscht werden.
 
-## Noch offen
+## Stand (02.12.2026)
 
-- [ ] 03 neu: `terraform plan 2>&1 | tail -20` (Zeile `Plan: 24 to add`)
-- [ ] 04 neu: `terraform apply 2>&1 | tail -25` (Zeile `Apply complete!`)
-- [ ] 07 neu: Target Group → Tab Ziele, beide `Healthy`
-- [ ] 09 neu: grüner, abgeschlossener Destroy-Lauf
+Alle Screenshots sind vorhanden und im PDF eingebaut. Die Umgebung wurde nach
+Ablauf der Lab-Session neu aufgebaut, daher weichen Load-Balancer-DNS,
+öffentliche IPs und Instanz-IDs zwischen den Bildern ab. Im PDF steht dazu ein
+Hinweis am Anfang.
 
 ## Hinweise für später
 

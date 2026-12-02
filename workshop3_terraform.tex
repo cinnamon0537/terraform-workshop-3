@@ -94,6 +94,19 @@
 
 \noindent\textbf{Repository:} \url{https://github.com/cinnamon0537/terraform-workshop-3}
 
+% ===== Hinweis zu den Screenshots =====
+\bigskip
+\noindent\fbox{\parbox{\dimexpr\linewidth-2\fboxsep-2\fboxrule}{%
+\textbf{Hinweis zu den Screenshots:} Während der Dokumentation ist die
+AWS-Academy-Session abgelaufen. Deshalb musste das Lab neu gestartet und die
+Umgebung neu aufgebaut werden. Die Screenshots stammen daher aus mehreren
+Läufen: Load-Balancer-DNS, öffentliche IP-Adressen und Instanz-IDs können
+zwischen den Bildern abweichen. Jeder Screenshot zeigt den jeweiligen Schritt
+in der zum Aufnahmezeitpunkt laufenden Umgebung. Die Ergebnisse selbst sind
+vollständig belegt: 24 Ressourcen im Plan, 24 angelegte Ressourcen beim Apply
+und 24 gelöschte Ressourcen beim Destroy.
+}}
+
 % ===================== 1 =====================
 \section{Ziel und Aufbau}
 
@@ -594,7 +607,9 @@ Instanzen und zuletzt Load Balancer und Target Group.}
 \screenshot{0.85}{terraform_output.png}{Screenshot 7: \texttt{terraform output} mit
 den beiden Ausgaben. \texttt{load\_balancer\_dns} ist die DNS-Adresse des ALB,
 \texttt{website\_url} dieselbe Adresse mit \texttt{http://} davor. Das ist die
-Adresse, die man im Browser öffnet -- nicht die IP einer einzelnen Instanz.}
+Adresse, die man im Browser öffnet -- nicht die IP einer einzelnen Instanz.
+Die Browser-Screenshots weiter unten stammen aus einem Lauf vor dem
+Lab-Neustart und zeigen deshalb eine andere, damals gültige ALB-DNS.}
 
 % ===================== 8 =====================
 \section{Funktionstest: verteilt der Load Balancer wirklich?}
@@ -749,15 +764,14 @@ gelöscht wird also nur bei richtiger Eingabe.
 - terraform destroy -auto-approve
 \end{code}
 
-\screenshot{0.85}{destroy.png}{Screenshot 12: Start des Destroy-Workflows. Im Dialog
+\screenshot{0.85}{destroy_requested.png}{Screenshot 12: Start des Destroy-Workflows. Im Dialog
 wird der Branch gewählt und \texttt{DESTROY} als Bestätigung eingetippt. Ohne diese
 Eingabe würde der Job im ersten Schritt abbrechen.}
 
-\screenshot{0.85}{destroy_requested.png}{Screenshot 13: Nach dem Start zeigt GitHub
-den Lauf als \emph{Queued} an. Der Destroy liest denselben State aus dem
-S3-Bucket und löscht damit genau die Ressourcen, die der Apply-Workflow angelegt
-hat. Der State-Bucket selbst bleibt bestehen, weil er nicht von Terraform
-verwaltet wird.}
+\screenshot{0.85}{destroy.png}{Screenshot 13: Der Destroy-Lauf ist grün abgeschlossen
+(49 Sekunden, Lauf \#3). Im Log steht \emph{„Destroy complete! Resources: 24
+destroyed.``}; gelöscht wurden also genau die 24 Ressourcen aus dem State. Der
+State-Bucket selbst bleibt bestehen, weil er nicht von Terraform verwaltet wird.}
 
 % ===================== 10 =====================
 \section{Warum braucht man bei CI/CD ein Remote Backend?}
